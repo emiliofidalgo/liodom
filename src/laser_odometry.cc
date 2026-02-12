@@ -167,7 +167,7 @@ void LaserOdometer::operator()(std::atomic<bool>& running) {
           imu_m.getRPY(imu_roll, imu_pitch, imu_yaw);
 
           //2.- rotate odom to frame baselink and get the orientation
-          Eigen::Isometry3d odom_bl = odom_ * laser_to_base_;
+          Eigen::Isometry3d odom_bl = odom_ ;
           Eigen::Quaterniond odom_ori_bl(odom_bl.rotation());
           tf2::Quaternion odom_bl_quat(odom_ori_bl.x(), odom_ori_bl.y(), odom_ori_bl.z(), odom_ori_bl.w());
           tf2::Matrix3x3 odom_bl_m(odom_bl_quat);
@@ -185,11 +185,13 @@ void LaserOdometer::operator()(std::atomic<bool>& running) {
           odom_bl.linear() = odom_ori_bl.toRotationMatrix();
 
           //5.- rotate odom back to frame laser
-          odom_ = odom_bl * (laser_to_base_.inverse());
+          odom_ = odom_bl;
         }
 
         // Updating the initial guess
         Eigen::Quaterniond q_curr(odom_.rotation());
+        q_curr.normalize();
+
         param_q[0] = q_curr.x();
         param_q[1] = q_curr.y();
         param_q[2] = q_curr.z();
@@ -377,8 +379,8 @@ bool LaserOdometer::getBaseToLaserTf (const std::string& frame_id) {
   try {
     rclcpp::Time now = nh_->get_clock()->now();
     laser_to_base_tf = tf_buffer_->lookupTransform(
-      frame_id,
-      params->base_frame_,
+      params->base_frame_, // target frame
+      frame_id,  // source frame
       now,
       rclcpp::Duration(2.0, 0));
   } catch (const tf2::TransformException & ex) {
@@ -405,8 +407,10 @@ void LaserOdometer::publishOdom(const std_msgs::msg::Header& header, const Eigen
   laser_odom_msg.child_frame_id = params->base_frame_;
   laser_odom_msg.header.stamp = header.stamp;
   // Transform to base_link frame before publication
-  Eigen::Isometry3d odom_base_link = pose * laser_to_base_;
+  Eigen::Isometry3d odom_base_link = laser_to_base_* pose ;
   Eigen::Quaterniond q_current(odom_base_link.rotation());
+  q_current.normalize();
+
   Eigen::Vector3d t_current = odom_base_link.translation();
   //Filling pose
   laser_odom_msg.pose.pose.orientation.x = q_current.x();
@@ -418,7 +422,7 @@ void LaserOdometer::publishOdom(const std_msgs::msg::Header& header, const Eigen
   laser_odom_msg.pose.pose.position.z = t_current.z();
   //Filling twist
   double delta_time = rclcpp::Time(header.stamp).seconds() - prev_stamp_;
-  Eigen::Isometry3d delta_odom = ((prev_odom_ * laser_to_base_).inverse() * odom_base_link);
+  Eigen::Isometry3d delta_odom = ((laser_to_base_*prev_odom_ ).inverse() * odom_base_link);
   Eigen::Vector3d t_delta = delta_odom.translation();
   laser_odom_msg.twist.twist.linear.x = t_delta.x() / delta_time;
   laser_odom_msg.twist.twist.linear.y = t_delta.y() / delta_time;
